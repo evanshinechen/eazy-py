@@ -6002,15 +6002,10 @@ def _integrate_tempfilt(itemp, templ, zgrid, RES, f_numbers, add_igm, galactic_e
         
         F_MW = 10**(-0.4*A_MW)
         
-        for ifilt in range(NFILT):
-            fnu = templ.integrate_filter(filters[ifilt], 
-                                         scale=igmz*F_MW*Fbump, 
-                                         z=zgrid[iz], 
-                                         include_igm=False, 
-                                         redshift_type=TEMPLATE_REDSHIFT_TYPE)
-                                         
-            tempfilt[iz, ifilt] = fnu
-    
+        tempfilt[iz, :] = templ.integrate_filter(
+            filters, scale=igmz*F_MW*Fbump, z=zgrid[iz],
+            include_igm=False, redshift_type=TEMPLATE_REDSHIFT_TYPE)
+
     return itemp, tempfilt
 
 

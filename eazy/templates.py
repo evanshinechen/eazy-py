@@ -1086,10 +1086,6 @@ class Template():
         """
         Integrate the template through a `FilterDefinition` filter object.
         
-        .. note:: The `grizli` interpolation function 
-                  `grizli.utils_c.interp.interp_conserve_c` will be used if 
-                  available.
-        
         Parameters
         ----------
         filt : `~eazy.filters.FilterDefinition` object or a list of them
@@ -1129,12 +1125,6 @@ class Template():
                       (1+z) from the redshifted templates.
             
         """
-        try:
-            import grizli.utils_c
-            interp = grizli.utils_c.interp.interp_conserve_c
-        except ImportError:
-            interp = utils.interp_conserve
-        
         if hasattr(filt, '__len__'):
             filts = filt
             single = False
@@ -1152,30 +1142,75 @@ class Template():
             fnu = self.flux_fnu(z=z, redshift_type=redshift_type)
         else:
             fnu = self.flux_fnu(iz=iz)
-                        
-        fnu *= scale*igmz
-        
-        fluxes = []
-        for filt_i in filts:    
-            templ_filt = interp(filt_i.wave.astype(float),
-                                self.wave.astype(float)*(1+z),
-                                fnu.astype(float), left=0, right=0)
-                
-            # f_nu/lam dlam == f_nu d (ln nu)    
-            integrator = trapz
-            temp_int = integrator(filt_i.throughput*templ_filt/filt_i.wave, 
-                                  filt_i.wave) 
-            temp_int /= filt_i.norm
-        
-            if flam:
-                temp_int *= utils.CLIGHT*1.e10/(filt_i.pivot/(1+z))**2
             
-            fluxes.append(temp_int)
-        
+        fnu *= scale*igmz
+
+        xp = np.asarray(self.wave, dtype=float)*(1+z)
+        if len(filts) == 1:
+            x = np.asarray(filts[0].wave)
+            throughput = np.asarray(filts[0].throughput)
+            starts = np.array([0])
+            index = slice(None)
+            d = np.diff(x) / 2
+            edges = np.empty(len(x) + 1, dtype=d.dtype)
+            edges[0], edges[-1] = x[0], x[-1]
+            edges[1:-1] = x[:-1] + d
+        else:
+            counts = np.array([len(f.wave) for f in filts])
+            starts = np.concatenate(([0], np.cumsum(counts)[:-1]))
+            ends = starts + counts - 1
+            x = np.concatenate([f.wave for f in filts])
+            throughput = np.concatenate([f.throughput for f in filts])
+            index = np.arange(x.size) + np.repeat(np.arange(len(filts)), counts)
+            d = np.diff(x) / 2
+            edges = np.empty(x.size + len(filts), dtype=d.dtype)
+            edges[index[1:]] = x[:-1] + d
+            edges[index[starts]] = x[starts]
+            edges[index[ends] + 1] = x[ends]
+        # Trapezoidal weights equal the midpoint-bin widths, so the
+        # division by bin width and multiplication by weight cancel.
+        upper = xp.searchsorted(edges, side='right')
+        if len(filts) == 1:
+            y = np.interp(edges, xp, fnu, left=0., right=0.)
+        else:
+            lower = np.minimum(np.maximum(upper - 1, 0), len(xp) - 2)
+            x0, x1 = xp[lower], xp[lower + 1]
+            y0, y1 = fnu[lower], fnu[lower + 1]
+            y = y0 + (edges - x0) * ((y1 - y0) / (x1 - x0))
+            y[edges == xp[-1]] = fnu[-1]
+            y[(edges < xp[0]) | (edges > xp[-1])] = 0.
+        a, b = edges[:-1], edges[1:]
+        yl, yr = y[:-1], y[1:]
+        j, k = upper[:-1], upper[1:]
+        count = k - j
+        if len(filts) > 1:
+            count[index[ends[:-1]] + 1] = 0
+        mask = count > 0
+        ja = np.minimum(j, len(xp) - 1)
+        ka = np.maximum(k - 1, 0)
+        area = np.where(mask,
+                        (xp[ja] - a) * (fnu[ja] + yl) * 0.5
+                        + (b - xp[ka]) * (yr + fnu[ka]) * 0.5,
+                        (b - a) * (yl + yr) * 0.5)
+        interior = count > 1
+        if np.any(interior):
+            ranges = np.empty(2 * np.count_nonzero(interior), dtype=np.intp)
+            ranges[::2], ranges[1::2] = j[interior], k[interior] - 1
+            lo, hi = ranges.min(), ranges.max()
+            segment_area = np.empty(hi - lo + 1, dtype=np.result_type(xp, fnu))
+            segment_area[:-1] = (np.diff(xp[lo:hi + 1])
+                                * (fnu[lo:hi] + fnu[lo + 1:hi + 1]) * 0.5)
+            segment_area[-1] = 0
+            area[interior] += np.add.reduceat(segment_area, ranges - lo)[::2]
+        fluxes = np.add.reduceat(area[index] * (throughput / x), starts)
+        fluxes /= np.array([f.norm for f in filts])
+        if flam:
+            fluxes *= np.array([utils.CLIGHT*1.e10/(f.pivot/(1+z))**2
+                                for f in filts])
         if single:
             return fluxes[0]
-        else:
-            return np.array(fluxes)
+        return fluxes
+
 
     def initialize_igm_model(self, igm_model='Asada24', set=True, **kwargs):
         """
@@ -1723,7 +1758,3 @@ def gaussian_templates(wave, centers=[], widths=[], norm=False):
     _x = np.array([1/np.sqrt(2*np.pi*w**2)**norm*np.exp(-(wave-c)**2/2/w**2) 
                    for c, w in zip(centers, widths)])
     return _x.T
-
-
-    
-    
