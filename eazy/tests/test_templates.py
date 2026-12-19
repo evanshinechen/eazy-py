@@ -247,6 +247,35 @@ def test_integrate_filter():
         assert np.allclose(flam_interp * utils.FLAM_CGS, flam_unit)
 
 
+def test_integrate_filter_list():
+    """
+    Integrate multiple filters with different wavelength coverage
+    """
+    import astropy.units as u
+
+    wave = np.arange(1000.0, 6001.0)
+    fnu = (wave / 3000.0) * u.microJansky
+    flam = fnu.to(
+        utils.FLAM_CGS,
+        equivalencies=u.equivalencies.spectral_density(wave * u.Angstrom),
+    )
+    templ = templates.Template(arrays=(wave, flam))
+
+    # Different lengths and ranges exercise the batched filter path and edges.
+    f1 = filters.FilterDefinition(
+        wave=np.arange(900.0, 1501.0, 10),
+        throughput=np.ones(61),
+    )
+    f2 = filters.FilterDefinition(
+        wave=np.arange(4000.0, 7001.0, 20),
+        throughput=np.ones(151),
+    )
+
+    fluxes = templ.integrate_filter([f1, f2])
+    separate = np.array([templ.integrate_filter(f) for f in [f1, f2]])
+    np.testing.assert_allclose(fluxes, separate)
+
+
 def test_template_resampling():
     """
     Resampling preserving integrated flux
