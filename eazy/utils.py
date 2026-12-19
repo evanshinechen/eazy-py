@@ -913,12 +913,12 @@ def interp_conserve(x, xp, fp, left=0., right=0.):
 
     xp, fp : `numpy.ndarray`
         The `x` and `y` coordinates of the function to be interpolated.  The
-        `x` array can be irregularly spaced but should be increase
+        `xp` array can be irregularly spaced but should increase
         monotonically.
     
     left, right : float
         Values to use for extrapolation below the minimum and maximum limits
-        of `x`.
+        of `xp`.
         
     Returns
     -------
@@ -926,32 +926,37 @@ def interp_conserve(x, xp, fp, left=0., right=0.):
         Interpolated values.
     
     Interpolation performed by trapezoidal integration between the midpoints
-    of the output `x` array with `numpy.trapz`.
-    
-    .. note:: For a faster `cython` implementation of this function, see 
-              `grizli.utils_c.interp_conserve_c`.
-              
+    of the output `x` array.
     """
-    midpoint = (x[1:]-x[:-1])/2.+x[:-1]
-    midpoint = np.append(midpoint, np.array([x[0],x[-1]]))
-    midpoint = midpoint[np.argsort(midpoint)]
-    int_midpoint = np.interp(midpoint, xp, fp, left=left, right=right)
-    int_midpoint[midpoint > xp.max()] = right
-    int_midpoint[midpoint < xp.min()] = left
-    
-    fullx = np.append(xp, midpoint)
-    fully = np.append(fp, int_midpoint)
-    
-    so = np.argsort(fullx)
-    fullx, fully = fullx[so], fully[so]
-    
-    outy = x*0.
-    dx = midpoint[1:]-midpoint[:-1]
-    for i in range(len(x)):
-        bin = (fullx >= midpoint[i]) & (fullx <= midpoint[i+1])
-        outy[i] = trapz(fully[bin], fullx[bin])/dx[i]
-        
-    return outy
+    mid = x[:-1] + np.diff(x) / 2
+    midpoint = np.empty(len(x) + 1, dtype=mid.dtype)
+    midpoint[0], midpoint[-1] = x[0], x[-1]
+    midpoint[1:-1] = mid
+    dx = np.diff(midpoint)
+    a, b = midpoint[:-1], midpoint[1:]
+    upper = np.searchsorted(xp, midpoint, side='right')
+    y = np.interp(midpoint, xp, fp, left=left, right=right)
+    yl, yr = y[:-1], y[1:]
+    j = upper[:-1]
+    eq = (upper[1:] > 0) & (xp[upper[1:] - 1] == b)
+    k = upper[1:] - eq
+    count = k - j
+    mask = count > 0
+    area = dx * (yl + yr) * 0.5
+    ja, ka = j[mask], k[mask] - 1
+    area[mask] = ((xp[ja] - a[mask]) * (fp[ja] + yl[mask]) * 0.5
+                  + (b[mask] - xp[ka]) * (yr[mask] + fp[ka]) * 0.5)
+    interior = count > 1
+    if interior.any():
+        ranges = np.empty(2 * np.count_nonzero(interior), dtype=np.intp)
+        ranges[::2], ranges[1::2] = j[interior], k[interior] - 1
+        lo, hi = ranges.min(), ranges.max()
+        segments = np.empty(hi - lo + 1, dtype=np.result_type(xp, fp, float))
+        segments[:-1] = ((xp[lo + 1:hi + 1] - xp[lo:hi]) *
+                         (fp[lo + 1:hi + 1] + fp[lo:hi]) * 0.5)
+        segments[-1] = 0
+        area[interior] += np.add.reduceat(segments, ranges - lo)[::2]
+    return area / dx
 
 
 class emceeChain():     
