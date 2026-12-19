@@ -129,6 +129,29 @@ def test_interp_conserve():
     )
 
 
+def test_interp_conserve_boundaries():
+    """
+    Test interpolation at input sample points and outside the input range
+    """
+    xp = np.array([0.0, 1.0, 3.0])
+    fp = np.array([0.0, 2.0, 6.0])
+
+    # Output bins meet at an input sample point.
+    x = np.array([0.0, 1.0, 3.0])
+    y = utils.interp_conserve(x, xp, fp)
+    np.testing.assert_allclose(y, [0.5, 2.5, 5.0])
+
+    # Bins completely outside the input range use the requested extrapolation.
+    np.testing.assert_allclose(
+        utils.interp_conserve(np.array([-2.0, -1.0]), xp, fp, left=10.0),
+        [10.0, 10.0],
+    )
+    np.testing.assert_allclose(
+        utils.interp_conserve(np.array([4.0, 5.0]), xp, fp, right=20.0),
+        [20.0, 20.0],
+    )
+
+
 def test_log_zgrid():
     """
     Test log_zgrid function
